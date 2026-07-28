@@ -17,6 +17,7 @@ local OSD_DURATION = 3
 
 local current_key = nil
 local last_pos = nil
+local last_duration = nil
 
 local function format_time(seconds)
     local sign = seconds < 0 and "-" or ""
@@ -67,8 +68,7 @@ local function write_state(state)
     file:close()
 end
 
-local function finished(position)
-    local duration = mp.get_property_number("duration")
+local function finished(position, duration)
     return duration ~= nil and position > duration - END_MARGIN
 end
 
@@ -86,12 +86,13 @@ end
 local function resume()
     current_key = position_key()
     last_pos = nil
+    last_duration = mp.get_property_number("duration")
     if not current_key then
         return
     end
     local position = read_state()[current_key]
     if type(position) ~= "number" or position < MIN_POSITION or
-        finished(position) then
+        finished(position, last_duration) then
         return
     end
     mp.commandv("seek", position, "absolute", "exact")
@@ -104,7 +105,7 @@ local function save_position()
         return
     end
     local state = read_state()
-    if last_pos < MIN_POSITION or finished(last_pos) then
+    if last_pos < MIN_POSITION or finished(last_pos, last_duration) then
         if state[current_key] == nil then
             current_key, last_pos = nil, nil
             return
@@ -119,14 +120,21 @@ end
 
 mp.add_key_binding("t", "show-timestamp", show_timestamp)
 
+-- Both properties are unset again by the time "end-file" / "shutdown" run, so
+-- the last seen values are what save_position() gets to work with.
 mp.observe_property("time-pos", "number", function(_, value)
     if value then
         last_pos = value
     end
 end)
 
+mp.observe_property("duration", "number", function(_, value)
+    if value then
+        last_duration = value
+    end
+end)
+
 mp.register_event("file-loaded", resume)
--- time-pos is already gone by the time "shutdown" runs, hence the cached value;
 -- "end-file" covers switching files inside a playlist.
 mp.register_event("end-file", save_position)
 mp.register_event("shutdown", save_position)
